@@ -38,7 +38,7 @@ local title = make("TextLabel",{
     Font=Enum.Font.GothamBold,TextSize=15
 },panel)
 make("UICorner",{CornerRadius=UDim.new(0,12)},title)
-local body = make("Frame",{Position=UDim2.fromOffset(10,52),Size=UDim2.new(1,-20,1,-62),BackgroundTransparency=1},panel)
+local body = make("ScrollingFrame",{Position=UDim2.fromOffset(10,52),Size=UDim2.new(1,-20,1,-62),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(155,95,235)},panel)
 make("UIListLayout",{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder},body)
 
 local function button(label, callback)
