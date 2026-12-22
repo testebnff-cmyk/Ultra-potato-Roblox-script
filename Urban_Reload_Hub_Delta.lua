@@ -38,6 +38,36 @@ local title = make("TextLabel",{
     Font=Enum.Font.GothamBold,TextSize=15
 },panel)
 make("UICorner",{CornerRadius=UDim.new(0,12)},title)
+
+-- Minimize control stays in the title bar; floating restore button remains accessible.
+local minimized = false
+local restoreBtn = make("TextButton",{
+    Name="URH_Restore",Size=UDim2.fromOffset(48,48),
+    Position=UDim2.new(0,16,0.72,0),Visible=false,
+    BackgroundColor3=Color3.fromRGB(105,55,175),
+    Text="UR",TextColor3=Color3.fromRGB(255,255,255),
+    Font=Enum.Font.GothamBold,TextSize=16,ZIndex=20
+},gui)
+make("UICorner",{CornerRadius=UDim.new(1,0)},restoreBtn)
+make("UIStroke",{Color=Color3.fromRGB(205,165,255),Thickness=1.5},restoreBtn)
+
+local minBtn = make("TextButton",{
+    Name="URH_Minimize",Size=UDim2.fromOffset(34,30),
+    Position=UDim2.new(1,-40,0,6),BackgroundColor3=Color3.fromRGB(75,48,105),
+    Text="—",TextColor3=Color3.fromRGB(255,255,255),
+    Font=Enum.Font.GothamBold,TextSize=18,ZIndex=3
+},title)
+make("UICorner",{CornerRadius=UDim.new(0,7)},minBtn)
+
+local function setMinimized(value)
+    minimized = value
+    body.Visible = not value
+    minBtn.Visible = not value
+    panel.Size = value and UDim2.fromOffset(260,42) or UDim2.fromOffset(260,330)
+    restoreBtn.Visible = value
+end
+minBtn.MouseButton1Click:Connect(function() setMinimized(true) end)
+restoreBtn.MouseButton1Click:Connect(function() setMinimized(false) end)
 local body = make("ScrollingFrame",{Position=UDim2.fromOffset(10,52),Size=UDim2.new(1,-20,1,-62),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3,ScrollBarImageColor3=Color3.fromRGB(155,95,235)},panel)
 make("UIListLayout",{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder},body)
 
@@ -84,9 +114,6 @@ end)
 keyed("VERIFICAR TIME: ON","Team",function()
     Settings.TeamCheck=not Settings.TeamCheck
     for _,v in ipairs(body:GetChildren()) do if v:GetAttribute("key")=="Team" then v.Text="VERIFICAR TIME: "..(Settings.TeamCheck and "ON" or "OFF") end end
-end)
-button("MINIMIZAR / RESTAURAR",function()
-    body.Visible=not body.Visible; panel.Size=body.Visible and UDim2.fromOffset(260,330) or UDim2.fromOffset(260,48)
 end)
 button("FECHAR HUB",function()
     for _,c in ipairs(Connections) do pcall(function() c:Disconnect() end) end
