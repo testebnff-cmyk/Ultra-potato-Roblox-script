@@ -1,0 +1,18 @@
+{
+  "DFFlagDebugPauseVoxelizer": "True",
+  "DFFlagDisableDPIScale": "True",
+  "DFIntCSGLevelOfDetailSwitchingDistance": "0",
+  "DFIntCSGLevelOfDetailSwitchingDistanceL12": "0",
+  "DFIntCSGLevelOfDetailSwitchingDistanceL23": "0",
+  "DFIntCSGLevelOfDetailSwitchingDistanceL34": "0",
+  "DFIntDebugFRMQualityLevelOverride": "1",
+  "FFlagDebugGraphicsPreferD3D11": "True",
+  "FFlagDebugGraphicsPreferOpenGL": "False",
+  "FFlagDebugGraphicsPreferVulkan": "False",
+  "FFlagDebugSkyGray": "True",
+  "FFlagHandleAltEnterFullscreenManually": "False",
+  "FIntDebugForceMSAASamples": "1",
+  "FIntFRMMaxGrassDistance": "0",
+  "FIntFRMMinGrassDistance": "0",
+  "FIntGrassMovementReducedMotionFactor": "0"
+}
