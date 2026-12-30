@@ -1,6 +1,5 @@
 --══════════════════════════════════════════════════════════
---  NYX MOBILE HUB  |  Aimbot + ESP + Chams
---  Luau · Roblox Android executor
+--  NYX PAINEL MOBILE v8 PREMIUM  |  Mira + Visual + Movimento
 --══════════════════════════════════════════════════════════
 
 local Players          = game:GetService("Players")
@@ -8,44 +7,74 @@ local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService     = game:GetService("TweenService")
 local Workspace        = game:GetService("Workspace")
+local Teams            = game:GetService("Teams")
 
 local LocalPlayer = Players.LocalPlayer
 local Camera      = Workspace.CurrentCamera
 
+-- garante câmera normal (caso o script antigo tenha deixado Scriptable)
+Camera.CameraType = Enum.CameraType.Custom
+
 --══════════════════════════════════════════════════════════
---  PALETA AMOLED + ROXO
+--  PALETA
 --══════════════════════════════════════════════════════════
 local C = {
-	bg        = Color3.fromRGB(0, 0, 0),
-	panel     = Color3.fromRGB(10, 10, 13),
-	card      = Color3.fromRGB(19, 19, 25),
-	card_hi   = Color3.fromRGB(30, 30, 40),
+	bg        = Color3.fromRGB(7, 7, 11),
+	panel     = Color3.fromRGB(15, 15, 22),
+	card      = Color3.fromRGB(26, 26, 36),
+	card_hi   = Color3.fromRGB(40, 40, 56),
 	purple    = Color3.fromRGB(139, 92, 246),
-	purple_hi = Color3.fromRGB(168, 85, 247),
-	purple_lo = Color3.fromRGB(70, 38, 145),
-	text      = Color3.fromRGB(236, 236, 245),
-	muted     = Color3.fromRGB(122, 122, 148),
+	purple_hi = Color3.fromRGB(176, 102, 255),
+	purple_lo = Color3.fromRGB(76, 40, 150),
+	text      = Color3.fromRGB(240, 240, 250),
+	muted     = Color3.fromRGB(150, 150, 180),
 }
 
 local Config = {
+	-- mira
 	aim_enabled = false,
 	fov         = 160,
-	smoothing   = 0.28,
+	strength    = 0.12,
 	range       = 600,
-	team_check  = true,
+	team_mode   = "tag",     -- "tag" | "roblox" | "off"
 	vis_check   = true,
+	head_only   = true,
+	prediction  = true,
+	-- visual
 	esp         = false,
 	chams       = false,
+	tracers     = true,
+	names       = true,
+	distance    = true,
 	health_bar  = true,
 	esp_range   = 600,
+	-- movimento
+	speed_enabled = false,
+	speed         = 60,
+	jump_enabled  = false,
+	jump          = 120,
+	noclip        = false,
+	inf_jump      = false,
+}
+
+local TEAM_MODES = {
+	{ key = "tag",    text = "TAG" },
+	{ key = "roblox", text = "TIMES" },
+	{ key = "off",    text = "TODOS" },
 }
 
 --══════════════════════════════════════════════════════════
 --  ESTADO
 --══════════════════════════════════════════════════════════
-local aiming      = false
-local esp_entries = {}
-local others      = {}
+local esp_entries   = {}
+local others        = {}
+local tag_cache     = setmetatable({}, { __mode = "k" })
+local move_cache    = setmetatable({}, { __mode = "k" })
+local noclip_saved  = setmetatable({}, { __mode = "k" })
+local was_immaterial = false
+local dragging_camera = false
+
+local function local_char() return LocalPlayer.Character end
 
 local function rebuild_others()
 	others = {}
@@ -59,26 +88,119 @@ local ray_params = RaycastParams.new()
 ray_params.FilterType  = Enum.RaycastFilterType.Exclude
 ray_params.IgnoreWater = true
 
-local function local_char()
-	return LocalPlayer.Character
+--══════════════════════════════════════════════════════════
+--  TIME / ALIADOS
+--══════════════════════════════════════════════════════════
+local function roblox_teammate(player)
+	local lp = LocalPlayer
+
+	if lp.Team ~= nil and player.Team ~= nil and lp.Team == player.Team then
+		return true
+	end
+
+	if #Teams:GetTeams() > 0
+		and lp.TeamColor ~= Enum.TeamColor.White
+		and player.TeamColor == lp.TeamColor then
+		return true
+	end
+
+	for _, k in ipairs({ "Team", "team", "Equipe", "equipe", "Grupo", "grupo", "Time", "time", "Faction", "faction", "Side", "side" }) do
+		local a, b = lp:GetAttribute(k), player:GetAttribute(k)
+		if a ~= nil and b ~= nil and a == b then return true end
+	end
+
+	local lp_char, p_char = local_char(), player.Character
+	if lp_char and p_char then
+		for _, k in ipairs({ "Team", "team", "Equipe", "equipe", "Time", "time" }) do
+			local a, b = lp_char:GetAttribute(k), p_char:GetAttribute(k)
+			if a ~= nil and b ~= nil and a == b then return true end
+		end
+	end
+
+	return false
 end
 
+-- coleta todos os textos visíveis em cima do boneco (tags de time, cargo, etc.)
+local function collect_tags(character)
+	local entry = tag_cache[character]
+	if entry and (os.clock() - entry.t) < 2 then
+		return entry.set
+	end
+
+	local set = {}
+	if character then
+		for _, d in ipairs(character:GetDescendants()) do
+			if d:IsA("BillboardGui") and d.Name ~= "NyxESP" then
+				for _, c in ipairs(d:GetDescendants()) do
+					if c:IsA("TextLabel") then
+						local t = c.Text
+						if type(t) == "string" and #t >= 2 and not t:match("^%d+$") then
+							set[t] = true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	tag_cache[character] = { set = set, t = os.clock() }
+	return set
+end
+
+local function shared_tag(a, b)
+	for k in pairs(a) do
+		if b[k] then return true end
+	end
+	return false
+end
+
+local function is_teammate(player)
+	if player == LocalPlayer then return true end
+
+	local mode = Config.team_mode
+	if mode == "off" then return false end
+	if mode == "roblox" then return roblox_teammate(player) end
+
+	-- modo tag: se os dois têm alguma tag igual, é aliado
+	local lp_char, p_char = local_char(), player.Character
+	if lp_char and p_char then
+		local mine = collect_tags(lp_char)
+		local theirs = collect_tags(p_char)
+		if next(mine) ~= nil and next(theirs) ~= nil then
+			if shared_tag(mine, theirs) then return true end
+		end
+	end
+
+	return roblox_teammate(player)
+end
+
+--══════════════════════════════════════════════════════════
+--  LINHA DE VISÃO
+--══════════════════════════════════════════════════════════
 local function has_los(part)
 	local origin = Camera.CFrame.Position
 	ray_params.FilterDescendantsInstances = { local_char() }
 	local hit = Workspace:Raycast(origin, part.Position - origin, ray_params)
-	return hit == nil or hit.Instance:IsDescendantOf(part.Parent)
-end
-
-local function set_aiming(state)
-	if aiming == state then return end
-	aiming = state
-	Camera.CameraType = state and Enum.CameraType.Scriptable or Enum.CameraType.Custom
+	if hit == nil then return true end
+	if hit.Instance:IsDescendantOf(part.Parent) then return true end
+	if hit.Instance.Transparency >= 0.85 or not hit.Instance.CanCollide then
+		return true
+	end
+	return false
 end
 
 --══════════════════════════════════════════════════════════
---  AIMBOT
+--  MIRA AUTOMÁTICA
 --══════════════════════════════════════════════════════════
+local function aim_part(character)
+	if Config.head_only then
+		return character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+	end
+	return character:FindFirstChild("UpperTorso")
+		or character:FindFirstChild("Torso")
+		or character:FindFirstChild("HumanoidRootPart")
+end
+
 local function get_target()
 	local vp = Camera.ViewportSize
 	local cx, cy = vp.X * 0.5, vp.Y * 0.5
@@ -90,14 +212,18 @@ local function get_target()
 		local character = player.Character
 		if character then
 			local humanoid = character:FindFirstChildOfClass("Humanoid")
-			local part = character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart")
+			local part = aim_part(character)
+
 			if part and humanoid and humanoid.Health > 0 then
-				local skip = Config.team_check and LocalPlayer.Team ~= nil and player.Team == LocalPlayer.Team
+				local skip = is_teammate(player)
+
 				if not skip and (part.Position - cam_pos).Magnitude <= Config.range then
 					local screen, on_screen = Camera:WorldToViewportPoint(part.Position)
+
 					if on_screen and screen.Z > 0 then
 						local dx, dy = screen.X - cx, screen.Y - cy
 						local d_sq = dx * dx + dy * dy
+
 						if d_sq <= fov_sq and d_sq < best_sq then
 							if not Config.vis_check or has_los(part) then
 								best, best_sq = part, d_sq
@@ -112,9 +238,20 @@ local function get_target()
 	return best
 end
 
+local function aim_point(part)
+	local pos = part.Position
+	if Config.prediction then
+		local vel = part.AssemblyLinearVelocity
+		pos = pos + Vector3.new(vel.X, 0, vel.Z) * 0.05
+	end
+	return pos
+end
+
 --══════════════════════════════════════════════════════════
---  ESP / CHAMS
+--  ESP / CHAMS / TRAÇO
 --══════════════════════════════════════════════════════════
+local esp_layer
+
 local function build_esp(player, character)
 	if esp_entries[character] then return end
 
@@ -126,67 +263,78 @@ local function build_esp(player, character)
 	highlight.Name = "NyxChams"
 	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
 	highlight.FillColor = C.purple
-	highlight.FillTransparency = 0.55
+	highlight.FillTransparency = 0.5
 	highlight.OutlineColor = C.purple_hi
 	highlight.OutlineTransparency = 0
-	highlight.Enabled = Config.chams
+	highlight.Enabled = false
 	highlight.Parent = character
 
 	local billboard = Instance.new("BillboardGui")
 	billboard.Name = "NyxESP"
-	billboard.Size = UDim2.fromOffset(130, 52)
+	billboard.Size = UDim2.fromOffset(140, 56)
 	billboard.StudsOffsetWorldSpace = Vector3.new(0, 2.4, 0)
 	billboard.AlwaysOnTop = true
 	billboard.Adornee = root
-	billboard.Enabled = Config.esp
+	billboard.Enabled = false
 	billboard.Parent = character
 
 	local name_label = Instance.new("TextLabel")
-	name_label.Size = UDim2.new(1, 0, 0, 16)
+	name_label.Size = UDim2.new(1, 0, 0, 18)
 	name_label.BackgroundTransparency = 1
 	name_label.Font = Enum.Font.GothamBold
-	name_label.TextSize = 12
+	name_label.TextSize = 13
 	name_label.TextColor3 = C.purple_hi
-	name_label.TextStrokeTransparency = 0.35
+	name_label.TextStrokeTransparency = 0.3
 	name_label.Text = player.DisplayName
 	name_label.Parent = billboard
 
 	local dist_label = Instance.new("TextLabel")
-	dist_label.Size = UDim2.new(1, 0, 0, 14)
-	dist_label.Position = UDim2.new(0, 0, 0, 16)
+	dist_label.Size = UDim2.new(1, 0, 0, 15)
+	dist_label.Position = UDim2.new(0, 0, 0, 18)
 	dist_label.BackgroundTransparency = 1
 	dist_label.Font = Enum.Font.Gotham
-	dist_label.TextSize = 11
+	dist_label.TextSize = 12
 	dist_label.TextColor3 = C.text
-	dist_label.TextStrokeTransparency = 0.35
+	dist_label.TextStrokeTransparency = 0.3
 	dist_label.Text = ""
 	dist_label.Parent = billboard
 
 	local health_bg = Instance.new("Frame")
-	health_bg.Size = UDim2.new(1, -24, 0, 4)
-	health_bg.Position = UDim2.new(0, 12, 0, 38)
+	health_bg.Size = UDim2.new(1, -24, 0, 5)
+	health_bg.Position = UDim2.new(0, 12, 0, 40)
 	health_bg.BackgroundColor3 = C.purple_lo
 	health_bg.BorderSizePixel = 0
 	health_bg.Parent = billboard
 
 	local health_fill = Instance.new("Frame")
 	health_fill.Size = UDim2.fromScale(1, 1)
-	health_fill.BackgroundColor3 = C.purple
+	health_fill.BackgroundColor3 = C.purple_hi
 	health_fill.BorderSizePixel = 0
 	health_fill.Parent = health_bg
 
-	local entry = {
+	local tracer = Instance.new("Frame")
+	tracer.Name = "NyxTracer"
+	tracer.AnchorPoint = Vector2.new(0, 0.5)
+	tracer.BackgroundColor3 = C.purple_hi
+	tracer.BorderSizePixel = 0
+	tracer.Visible = false
+	tracer.ZIndex = 1
+	tracer.Parent = esp_layer
+
+	esp_entries[character] = {
 		highlight = highlight, billboard = billboard,
-		dist_label = dist_label,
+		name_label = name_label, dist_label = dist_label,
 		health_bg = health_bg, health_fill = health_fill,
-		humanoid = humanoid, root = root,
+		tracer = tracer,
+		humanoid = humanoid, root = root, player = player,
 	}
-	esp_entries[character] = entry
 
 	character.Destroying:Connect(function()
-		if esp_entries[character] then
-			highlight:Destroy()
-			billboard:Destroy()
+		local e = esp_entries[character]
+		if e then
+			e.highlight:Destroy()
+			e.billboard:Destroy()
+			e.tracer:Destroy()
 			esp_entries[character] = nil
 		end
 	end)
@@ -194,25 +342,22 @@ end
 
 local function hook_player(player)
 	if player == LocalPlayer then return end
-
 	local function on_character(character)
 		task.spawn(build_esp, player, character)
 	end
-
 	if player.Character then on_character(player.Character) end
 	player.CharacterAdded:Connect(on_character)
 end
 
 for _, p in ipairs(Players:GetPlayers()) do hook_player(p) end
-Players.PlayerAdded:Connect(function(p)
-	rebuild_others()
-	hook_player(p)
-end)
+Players.PlayerAdded:Connect(function(p) rebuild_others(); hook_player(p) end)
 Players.PlayerRemoving:Connect(rebuild_others)
 
 local function update_esp()
 	local cam_pos = Camera.CFrame.Position
 	local limit = Config.esp_range
+	local vp = Camera.ViewportSize
+	local cx, cy = vp.X * 0.5, vp.Y * 0.5
 
 	for _, e in pairs(esp_entries) do
 		local hum, root = e.humanoid, e.root
@@ -221,166 +366,330 @@ local function update_esp()
 		if not alive then
 			e.highlight.Enabled = false
 			e.billboard.Enabled = false
+			e.tracer.Visible = false
 		else
+			local friendly = is_teammate(e.player)
 			local dist = (root.Position - cam_pos).Magnitude
-			local show = dist <= limit
+			local show = dist <= limit and not friendly
+
 			e.highlight.Enabled = Config.chams and show
 			e.billboard.Enabled = Config.esp and show
+			e.name_label.Visible = Config.names
+			e.dist_label.Visible = Config.distance
+			e.health_bg.Visible = Config.health_bar
+
+			if Config.tracers and show then
+				local screen, on_screen = Camera:WorldToViewportPoint(root.Position + Vector3.new(0, 2, 0))
+				if on_screen and screen.Z > 0 then
+					local dx, dy = screen.X - cx, screen.Y - cy
+					local length = math.sqrt(dx * dx + dy * dy)
+					e.tracer.Position = UDim2.fromOffset(cx, cy)
+					e.tracer.Size = UDim2.fromOffset(length, 1.5)
+					e.tracer.Rotation = math.deg(math.atan2(dy, dx))
+					e.tracer.Visible = true
+				else
+					e.tracer.Visible = false
+				end
+			else
+				e.tracer.Visible = false
+			end
 
 			if Config.esp and show then
 				e.dist_label.Text = string.format("%d studs", math.floor(dist))
 				local ratio = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
 				e.health_fill.Size = UDim2.fromScale(ratio, 1)
-				e.health_bg.Visible = Config.health_bar
 			end
 		end
 	end
 end
 
 --══════════════════════════════════════════════════════════
---  UI · HELPERS
+--  MOVIMENTO
 --══════════════════════════════════════════════════════════
-local function new(class, props, children)
-	local obj = Instance.new(class)
-	if props then
-		for k, v in pairs(props) do obj[k] = v end
+local function apply_movement()
+	local char = local_char()
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+
+	local orig = move_cache[hum]
+	if not orig then
+		orig = {
+			speed = hum.WalkSpeed,
+			jump = hum.JumpPower,
+			use_jump_power = hum.UseJumpPower,
+		}
+		move_cache[hum] = orig
 	end
-	if children then
-		for _, child in ipairs(children) do child.Parent = obj end
+
+	hum.WalkSpeed = Config.speed_enabled and Config.speed or orig.speed
+
+	if Config.jump_enabled then
+		hum.UseJumpPower = true
+		hum.JumpPower = Config.jump
+	else
+		hum.UseJumpPower = orig.use_jump_power
+		hum.JumpPower = orig.jump
 	end
-	return obj
 end
 
-local function add_corner(parent, radius)
-	return new("UICorner", { CornerRadius = UDim.new(0, radius), Parent = parent })
+local function set_noclip_state(char, on)
+	if not char then return end
+
+	for _, d in ipairs(char:GetDescendants()) do
+		if d:IsA("BasePart") then
+			if on then
+				if noclip_saved[d] == nil then
+					noclip_saved[d] = d.CanCollide
+				end
+				d.CanCollide = false
+			else
+				local orig = noclip_saved[d]
+				if orig ~= nil then
+					d.CanCollide = orig
+					noclip_saved[d] = nil
+				end
+			end
+		end
+	end
 end
 
-local function add_stroke(parent, color, thickness, transparency)
-	return new("UIStroke", {
-		Color = color, Thickness = thickness, Transparency = transparency or 0,
-		ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = parent,
-	})
-end
+UserInputService.JumpRequest:Connect(function()
+	if not Config.inf_jump then return end
+	local char = local_char()
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 then
+		hum.Jump = true
+	end
+end)
 
--- um único listener global de ponteiro: serve drag e sliders no touch e no mouse
-local pointer = { active = nil }
+task.spawn(function()
+	while true do
+		if Config.speed_enabled or Config.jump_enabled then
+			apply_movement()
+		end
+		task.wait(0.08)
+	end
+end)
 
-UserInputService.InputChanged:Connect(function(input)
+--══════════════════════════════════════════════════════════
+--  INPUT: detecta dedo arrastando a câmera (pra pausar a mira)
+--══════════════════════════════════════════════════════════
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
 	local t = input.UserInputType
-	if pointer.active and (t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseMovement) then
-		pointer.active.move(input.Position)
+	if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+		dragging_camera = true
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
 	local t = input.UserInputType
 	if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
-		local active = pointer.active
-		pointer.active = nil
-		if active and active.finish then active.finish() end
+		dragging_camera = false
+	end
+end)
+
+--══════════════════════════════════════════════════════════
+--  HELPERS DE UI
+--══════════════════════════════════════════════════════════
+local function new(class, props)
+	local obj = Instance.new(class)
+	if props then
+		for k, v in pairs(props) do obj[k] = v end
+	end
+	return obj
+end
+
+local function add_corner(parent, radius)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+local function add_stroke(parent, color, thickness, transparency)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness
+	s.Transparency = transparency or 0
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
+end
+
+local pointer = { input = nil, move = nil, finish = nil }
+
+UserInputService.InputChanged:Connect(function(input)
+	if pointer.input == input and pointer.move then
+		pointer.move(input.Position)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if pointer.input == input then
+		local finish = pointer.finish
+		pointer.input, pointer.move, pointer.finish = nil, nil, nil
+		if finish then finish() end
 	end
 end)
 
 local function make_draggable(target, handle, on_tap)
+	handle.Active = true
 	handle.InputBegan:Connect(function(input)
 		local t = input.UserInputType
 		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
+		if pointer.input then return end
 
 		local start_input = input.Position
 		local start_pos = target.Position
 		local moved = false
 
-		pointer.active = {
-			move = function(pos)
-				local d = pos - start_input
-				if math.abs(d.X) > 5 or math.abs(d.Y) > 5 then moved = true end
-				if moved then
-					target.Position = UDim2.new(
-						start_pos.X.Scale, start_pos.X.Offset + d.X,
-						start_pos.Y.Scale, start_pos.Y.Offset + d.Y
-					)
-				end
-			end,
-			finish = function()
-				if not moved and on_tap then on_tap() end
-			end,
-		}
+		pointer.input = input
+		pointer.move = function(pos)
+			local d = pos - start_input
+			if math.abs(d.X) > 6 or math.abs(d.Y) > 6 then moved = true end
+			if moved then
+				target.Position = UDim2.new(
+					start_pos.X.Scale, start_pos.X.Offset + d.X,
+					start_pos.Y.Scale, start_pos.Y.Offset + d.Y
+				)
+			end
+		end
+		pointer.finish = function()
+			if not moved and on_tap then on_tap() end
+		end
 	end)
 end
 
+local function build_column(scroll)
+	local holder = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		BackgroundTransparency = 1,
+		Parent = scroll,
+	})
+	local y = 0
+
+	local function push(gui, height)
+		gui.Size = UDim2.new(1, 0, 0, height)
+		gui.Position = UDim2.new(0, 0, 0, y)
+		gui.Parent = holder
+		y = y + height + 8
+		return gui
+	end
+
+	local function finish()
+		holder.Size = UDim2.new(1, 0, 0, y)
+		scroll.CanvasSize = UDim2.new(0, 0, 0, y + 16)
+	end
+
+	return push, finish
+end
+
 --══════════════════════════════════════════════════════════
---  UI · WIDGETS
+--  WIDGETS
 --══════════════════════════════════════════════════════════
-local function make_toggle(parent, order, label_text, get, set)
+local function make_section(push, text)
+	local row = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 18),
+		BackgroundTransparency = 1,
+	})
+	push(row, 18)
+
+	new("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = text,
+		TextColor3 = C.muted,
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = row,
+	})
+
+	return row
+end
+
+local function make_toggle(push, label_text, get, set)
 	local row = new("TextButton", {
-		Size = UDim2.new(1, 0, 0, 36),
-		LayoutOrder = order,
 		BackgroundColor3 = C.card,
 		BorderSizePixel = 0,
 		Text = "",
 		AutoButtonColor = false,
-		Parent = parent,
 	})
-	add_corner(row, 8)
+	add_corner(row, 10)
+	add_stroke(row, C.purple, 1, 0.86)
+	push(row, 44)
+
+	local bar = new("Frame", {
+		Size = UDim2.fromOffset(3, 20),
+		Position = UDim2.new(0, 8, 0.5, -10),
+		BackgroundColor3 = C.purple,
+		BorderSizePixel = 0,
+		Parent = row,
+	})
+	add_corner(bar, 2)
 
 	new("TextLabel", {
-		Size = UDim2.new(1, -62, 1, 0),
-		Position = UDim2.new(0, 12, 0, 0),
+		Size = UDim2.new(1, -80, 1, 0),
+		Position = UDim2.new(0, 20, 0, 0),
 		BackgroundTransparency = 1,
 		Text = label_text,
 		TextColor3 = C.text,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
+		TextSize = 14,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = row,
 	})
 
 	local track = new("Frame", {
-		Size = UDim2.fromOffset(38, 20),
+		Size = UDim2.fromOffset(42, 22),
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -12, 0.5, 0),
 		BackgroundColor3 = C.purple_lo,
 		BorderSizePixel = 0,
 		Parent = row,
 	})
-	add_corner(track, 10)
+	add_corner(track, 11)
 
 	local knob = new("Frame", {
-		Size = UDim2.fromOffset(16, 16),
+		Size = UDim2.fromOffset(18, 18),
 		Position = UDim2.fromOffset(2, 2),
 		BackgroundColor3 = C.muted,
 		BorderSizePixel = 0,
 		Parent = track,
 	})
-	add_corner(knob, 8)
+	add_corner(knob, 9)
 
 	local function refresh(animate)
 		local on = get()
-		local pos = on and UDim2.fromOffset(20, 2) or UDim2.fromOffset(2, 2)
-		local color = on and C.purple or C.purple_lo
-		knob.BackgroundColor3 = on and C.purple_hi or C.muted
+		local pos = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)
+		local track_color = on and C.purple or C.purple_lo
+		local knob_color = on and C.purple_hi or C.muted
 
 		if animate then
 			TweenService:Create(knob, TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = pos }):Play()
-			TweenService:Create(track, TweenInfo.new(0.14), { BackgroundColor3 = color }):Play()
+			TweenService:Create(track, TweenInfo.new(0.14), { BackgroundColor3 = track_color }):Play()
+			TweenService:Create(knob, TweenInfo.new(0.14), { BackgroundColor3 = knob_color }):Play()
 		else
 			knob.Position = pos
-			track.BackgroundColor3 = color
+			track.BackgroundColor3 = track_color
+			knob.BackgroundColor3 = knob_color
 		end
 	end
 	refresh(false)
 
 	row.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
 			row.BackgroundColor3 = C.card_hi
 		end
 	end)
 	row.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
 			row.BackgroundColor3 = C.card
 		end
 	end)
-
 	row.Activated:Connect(function()
 		set(not get())
 		refresh(true)
@@ -389,47 +698,138 @@ local function make_toggle(parent, order, label_text, get, set)
 	return row
 end
 
-local function make_slider(parent, order, label_text, get, set, min, max, fmt)
-	local row = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 50),
-		LayoutOrder = order,
+local function make_cycle(push, label_text, get, set, options)
+	local row = new("TextButton", {
 		BackgroundColor3 = C.card,
 		BorderSizePixel = 0,
-		Parent = parent,
+		Text = "",
+		AutoButtonColor = false,
 	})
-	add_corner(row, 8)
+	add_corner(row, 10)
+	add_stroke(row, C.purple, 1, 0.86)
+	push(row, 44)
+
+	local bar = new("Frame", {
+		Size = UDim2.fromOffset(3, 20),
+		Position = UDim2.new(0, 8, 0.5, -10),
+		BackgroundColor3 = C.purple,
+		BorderSizePixel = 0,
+		Parent = row,
+	})
+	add_corner(bar, 2)
 
 	new("TextLabel", {
-		Size = UDim2.new(1, -70, 0, 20),
-		Position = UDim2.new(0, 12, 0, 5),
+		Size = UDim2.new(1, -110, 1, 0),
+		Position = UDim2.new(0, 20, 0, 0),
 		BackgroundTransparency = 1,
 		Text = label_text,
 		TextColor3 = C.text,
 		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = row,
+	})
+
+	local chip = new("Frame", {
+		Size = UDim2.fromOffset(76, 24),
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -12, 0.5, 0),
+		BackgroundColor3 = C.purple_lo,
+		BorderSizePixel = 0,
+		Parent = row,
+	})
+	add_corner(chip, 8)
+
+	local chip_label = new("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "",
+		TextColor3 = C.purple_hi,
+		Font = Enum.Font.GothamBold,
+		TextSize = 11,
+		Parent = chip,
+	})
+
+	local function refresh()
+		local current = get()
+		for _, opt in ipairs(options) do
+			if opt.key == current then
+				chip_label.Text = opt.text
+				return
+			end
+		end
+	end
+	refresh()
+
+	row.InputBegan:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+			row.BackgroundColor3 = C.card_hi
+		end
+	end)
+	row.InputEnded:Connect(function(input)
+		local t = input.UserInputType
+		if t == Enum.UserInputType.Touch or t == Enum.UserInputType.MouseButton1 then
+			row.BackgroundColor3 = C.card
+		end
+	end)
+	row.Activated:Connect(function()
+		local cur = get()
+		local idx = 1
+		for i, opt in ipairs(options) do
+			if opt.key == cur then
+				idx = i
+				break
+			end
+		end
+		idx = (idx % #options) + 1
+		set(options[idx].key)
+		refresh()
+	end)
+
+	return row
+end
+
+local function make_slider(push, label_text, get, set, min, max, fmt)
+	local row = new("Frame", {
+		BackgroundColor3 = C.card,
+		BorderSizePixel = 0,
+	})
+	add_corner(row, 10)
+	add_stroke(row, C.purple, 1, 0.86)
+	push(row, 58)
+
+	new("TextLabel", {
+		Size = UDim2.new(1, -90, 0, 20),
+		Position = UDim2.new(0, 14, 0, 8),
+		BackgroundTransparency = 1,
+		Text = label_text,
+		TextColor3 = C.text,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 14,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = row,
 	})
 
 	local value_label = new("TextLabel", {
-		Size = UDim2.new(0, 62, 0, 20),
-		Position = UDim2.new(1, -70, 0, 5),
+		Size = UDim2.new(0, 76, 0, 20),
+		Position = UDim2.new(1, -88, 0, 8),
 		BackgroundTransparency = 1,
 		TextColor3 = C.purple_hi,
 		Font = Enum.Font.GothamBold,
-		TextSize = 12,
+		TextSize = 14,
 		TextXAlignment = Enum.TextXAlignment.Right,
 		Parent = row,
 	})
 
 	local track = new("Frame", {
-		Size = UDim2.new(1, -24, 0, 6),
-		Position = UDim2.new(0, 12, 0, 32),
+		Size = UDim2.new(1, -28, 0, 8),
+		Position = UDim2.new(0, 14, 0, 40),
 		BackgroundColor3 = C.purple_lo,
 		BorderSizePixel = 0,
 		Parent = row,
 	})
-	add_corner(track, 3)
+	add_corner(track, 4)
 
 	local fill = new("Frame", {
 		Size = UDim2.new(0, 0, 1, 0),
@@ -437,17 +837,17 @@ local function make_slider(parent, order, label_text, get, set, min, max, fmt)
 		BorderSizePixel = 0,
 		Parent = track,
 	})
-	add_corner(fill, 3)
+	add_corner(fill, 4)
 
 	local knob = new("Frame", {
-		Size = UDim2.fromOffset(14, 14),
+		Size = UDim2.fromOffset(18, 18),
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0, 0, 0.5, 0),
 		BackgroundColor3 = C.purple_hi,
 		BorderSizePixel = 0,
 		Parent = track,
 	})
-	add_corner(knob, 7)
+	add_corner(knob, 9)
 
 	local function refresh()
 		local value = get()
@@ -468,24 +868,46 @@ local function make_slider(parent, order, label_text, get, set, min, max, fmt)
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
 		Text = "",
+		AutoButtonColor = false,
 		Parent = row,
 	})
 
 	hit.InputBegan:Connect(function(input)
 		local t = input.UserInputType
 		if t ~= Enum.UserInputType.Touch and t ~= Enum.UserInputType.MouseButton1 then return end
-		apply(input.Position.X)
-		pointer.active = {
-			move = function(pos) apply(pos.X) end,
-			finish = function() end,
-		}
+		if pointer.input then return end
+
+		local start_pos = input.Position
+		local last_x = start_pos.X
+		local lock = nil
+
+		pointer.input = input
+		pointer.move = function(pos)
+			last_x = pos.X
+			local dx, dy = pos.X - start_pos.X, pos.Y - start_pos.Y
+
+			if lock == nil then
+				if math.abs(dx) < 8 and math.abs(dy) < 8 then return end
+				if math.abs(dx) > math.abs(dy) * 1.2 then
+					lock = "slide"
+					apply(pos.X)
+				else
+					lock = "scroll"
+				end
+			elseif lock == "slide" then
+				apply(pos.X)
+			end
+		end
+		pointer.finish = function()
+			if lock == nil then apply(last_x) end
+		end
 	end)
 
 	return row
 end
 
 --══════════════════════════════════════════════════════════
---  BUILD HUB
+--  CONSTRUÇÃO DO PAINEL
 --══════════════════════════════════════════════════════════
 local fov_circle
 local screen_gui
@@ -498,64 +920,66 @@ local function build_hub()
 		ResetOnSpawn = false,
 		IgnoreGuiInset = true,
 		DisplayOrder = 999,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 		Parent = player_gui,
 	})
 
-	-- círculo de FOV, centro exato da tela
+	esp_layer = new("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Active = false,
+		ZIndex = 1,
+		Parent = screen_gui,
+	})
+
 	fov_circle = new("Frame", {
-		Name = "FovCircle",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromOffset(Config.fov * 2, Config.fov * 2),
 		BackgroundTransparency = 1,
 		Active = false,
 		Visible = false,
+		ZIndex = 2,
 		Parent = screen_gui,
 	})
 	add_corner(fov_circle, 9999)
-	add_stroke(fov_circle, C.purple_hi, 1.5, 0.35)
+	add_stroke(fov_circle, C.purple_hi, 2, 0.25)
 
-	-- janela
 	local main = new("Frame", {
-		Name = "Main",
-		Size = UDim2.fromOffset(264, 424),
-		Position = UDim2.new(0, 16, 0, 72),
+		Size = UDim2.fromOffset(276, 436),
+		Position = UDim2.new(0, 14, 0, 64),
 		BackgroundColor3 = C.bg,
 		BorderSizePixel = 0,
+		ZIndex = 5,
 		Parent = screen_gui,
 	})
 	add_corner(main, 16)
-	add_stroke(main, C.purple, 1, 0.55)
+	add_stroke(main, C.purple, 1.5, 0.35)
 
-	-- escala adaptativa por tamanho de tela
-	local ui_scale = new("UIScale", { ScaleFactor = 1, Parent = main })
-	local function update_scale()
+	local function scaled_height()
 		local vp = Camera.ViewportSize
-		ui_scale.ScaleFactor = math.clamp(math.min(vp.X / 900, vp.Y / 720), 0.72, 1)
+		local k = math.clamp(math.min(vp.X / 860, vp.Y / 700), 0.85, 1)
+		return math.floor(436 * k)
 	end
-	update_scale()
-	Camera:GetPropertyChangedSignal("ViewportSize"):Connect(update_scale)
 
-	-- brilho no topo
 	local top_glow = new("Frame", {
-		Size = UDim2.new(1, -36, 0, 3),
-		Position = UDim2.new(0, 18, 0, 0),
+		Size = UDim2.new(1, -40, 0, 4),
+		Position = UDim2.new(0, 20, 0, 0),
 		BackgroundColor3 = C.purple,
 		BorderSizePixel = 0,
 		Parent = main,
 	})
 	add_corner(top_glow, 2)
 
-	-- header (arrasta a janela)
 	local header = new("Frame", {
-		Size = UDim2.new(1, 0, 0, 48),
+		Size = UDim2.new(1, 0, 0, 50),
 		BackgroundTransparency = 1,
 		Parent = main,
 	})
 
 	local dot = new("Frame", {
-		Size = UDim2.fromOffset(7, 7),
-		Position = UDim2.fromOffset(18, 20),
+		Size = UDim2.fromOffset(9, 9),
+		Position = UDim2.fromOffset(18, 21),
 		BackgroundColor3 = C.muted,
 		BorderSizePixel = 0,
 		Parent = header,
@@ -563,48 +987,79 @@ local function build_hub()
 	add_corner(dot, 9999)
 
 	new("TextLabel", {
-		Size = UDim2.fromOffset(110, 20),
-		Position = UDim2.fromOffset(30, 12),
+		Size = UDim2.fromOffset(130, 20),
+		Position = UDim2.fromOffset(34, 12),
 		BackgroundTransparency = 1,
 		Text = "NYX",
 		TextColor3 = C.text,
 		Font = Enum.Font.GothamBlack,
-		TextSize = 16,
+		TextSize = 18,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = header,
 	})
 
 	new("TextLabel", {
-		Size = UDim2.fromOffset(110, 14),
-		Position = UDim2.fromOffset(30, 29),
+		Size = UDim2.fromOffset(130, 16),
+		Position = UDim2.fromOffset(34, 30),
 		BackgroundTransparency = 1,
-		Text = "mobile hub",
-		TextColor3 = C.muted,
+		Text = "painel mobile",
+		TextColor3 = C.purple_hi,
 		Font = Enum.Font.Gotham,
-		TextSize = 10,
+		TextSize = 11,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = header,
 	})
 
-	local min_btn = new("TextButton", {
-		Size = UDim2.fromOffset(26, 26),
+	local badge = new("Frame", {
+		Size = UDim2.fromOffset(62, 18),
 		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, -12, 0, 11),
+		Position = UDim2.new(1, -46, 0, 16),
+		BackgroundColor3 = C.purple_lo,
+		BorderSizePixel = 0,
+		Parent = header,
+	})
+	add_corner(badge, 9)
+
+	new("TextLabel", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "PREMIUM",
+		TextColor3 = C.purple_hi,
+		Font = Enum.Font.GothamBold,
+		TextSize = 9,
+		Parent = badge,
+	})
+
+	local min_btn = new("TextButton", {
+		Size = UDim2.fromOffset(28, 28),
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -10, 0, 11),
 		BackgroundColor3 = C.card,
 		BorderSizePixel = 0,
 		Text = "−",
-		TextColor3 = C.muted,
+		TextColor3 = C.text,
 		Font = Enum.Font.GothamBold,
-		TextSize = 17,
+		TextSize = 18,
 		AutoButtonColor = false,
 		Parent = header,
 	})
 	add_corner(min_btn, 8)
+	add_stroke(min_btn, C.purple, 1, 0.8)
 
-	-- tab bar
+	local drag_handle = new("TextButton", {
+		Size = UDim2.new(1, -44, 0, 50),
+		Position = UDim2.fromOffset(0, 0),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		Parent = header,
+	})
+	drag_handle.ZIndex = 0
+	make_draggable(main, drag_handle)
+
 	local tab_bar = new("Frame", {
-		Size = UDim2.new(1, -16, 0, 32),
-		Position = UDim2.new(0, 8, 0, 50),
+		Size = UDim2.new(1, -20, 0, 36),
+		Position = UDim2.new(0, 10, 0, 52),
 		BackgroundColor3 = C.panel,
 		BorderSizePixel = 0,
 		Parent = main,
@@ -612,12 +1067,13 @@ local function build_hub()
 	add_corner(tab_bar, 10)
 
 	local tabs = {}
-	local order_names = { "aim", "visual" }
+	local tab_names = { "mira", "visual", "movimento" }
+	local tab_count = #tab_names
 
-	for i, name in ipairs(order_names) do
+	for i, name in ipairs(tab_names) do
 		local btn = new("TextButton", {
-			Size = UDim2.new(0.5, -3, 1, -4),
-			Position = UDim2.new((i - 1) * 0.5, 2, 0, 2),
+			Size = UDim2.new(1 / tab_count, -3, 1, -4),
+			Position = UDim2.new((i - 1) / tab_count, 1.5, 0, 2),
 			BackgroundColor3 = C.bg,
 			BorderSizePixel = 0,
 			Text = "",
@@ -629,107 +1085,133 @@ local function build_hub()
 		local label = new("TextLabel", {
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
-			Text = name,
+			Text = string.upper(name),
 			TextColor3 = C.muted,
 			Font = Enum.Font.GothamBold,
-			TextSize = 12,
+			TextSize = 11,
 			Parent = btn,
 		})
-
 		tabs[name] = { btn = btn, label = label }
 	end
 
-	-- helper de scroll por aba
 	local function make_scroll()
 		local scroll = new("ScrollingFrame", {
-			Size = UDim2.new(1, -16, 1, -98),
-			Position = UDim2.new(0, 8, 0, 90),
+			Size = UDim2.new(1, -16, 1, -104),
+			Position = UDim2.new(0, 8, 0, 96),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
-			ScrollBarThickness = 3,
+			ScrollBarThickness = 4,
 			ScrollBarImageColor3 = C.purple,
-			ScrollBarImageTransparency = 0.4,
+			ScrollBarImageTransparency = 0.3,
 			CanvasSize = UDim2.new(0, 0, 0, 0),
-			AutomaticCanvasSize = Enum.AutomaticSize.Y,
-			ScrollBarThickness = 3,
+			AutomaticCanvasSize = Enum.AutomaticSize.None,
 			ElasticBehavior = Enum.ElasticBehavior.WhenScrollable,
+			ScrollingEnabled = true,
 			ClipsDescendants = true,
 			Visible = false,
 			Parent = main,
 		})
-
-		local holder = new("Frame", {
-			Size = UDim2.new(1, 0, 0, 0),
-			AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundTransparency = 1,
-			Parent = scroll,
-		})
-		new("UIListLayout", {
-			Padding = UDim.new(0, 6),
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			Parent = holder,
-		})
-		new("UIPadding", {
-			PaddingLeft = UDim.new(0, 2),
-			PaddingRight = UDim.new(0, 8),
-			PaddingBottom = UDim.new(0, 10),
-			Parent = holder,
-		})
-
-		return scroll, holder
+		local push, finish = build_column(scroll)
+		return scroll, push, finish
 	end
 
-	local scroll_aim, holder_aim = make_scroll()
-	local scroll_vis, holder_vis = make_scroll()
-	tabs.aim.scroll = scroll_aim
+	local scroll_aim, push_aim, finish_aim = make_scroll()
+	local scroll_vis, push_vis, finish_vis = make_scroll()
+	local scroll_mov, push_mov, finish_mov = make_scroll()
+	tabs.mira.scroll = scroll_aim
 	tabs.visual.scroll = scroll_vis
+	tabs.movimento.scroll = scroll_mov
 
-	-- aba aim
-	make_toggle(holder_aim, 1, "Aimbot", function() return Config.aim_enabled end, function(v)
+	--════ aba MIRA ════
+	make_section(push_aim, "ALVOS")
+	make_toggle(push_aim, "Mira automática", function() return Config.aim_enabled end, function(v)
 		Config.aim_enabled = v
 		fov_circle.Visible = v
 	end)
-
-	make_slider(holder_aim, 2, "FOV", function() return Config.fov end, function(v)
+	make_slider(push_aim, "FOV", function() return Config.fov end, function(v)
 		Config.fov = math.floor(v)
-		fov_circle.Size = UDim2.fromOffset(math.floor(v) * 2, math.floor(v) * 2)
+		fov_circle.Size = UDim2.fromOffset(Config.fov * 2, Config.fov * 2)
 	end, 40, 300, function(v) return string.format("%d px", math.floor(v)) end)
-
-	make_slider(holder_aim, 3, "Smooth", function() return Config.smoothing end, function(v)
-		Config.smoothing = v
-	end, 0.05, 0.9, function(v) return string.format("%.2f", v) end)
-
-	make_slider(holder_aim, 4, "Range", function() return Config.range end, function(v)
+	make_slider(push_aim, "Força", function() return Config.strength * 100 end, function(v)
+		Config.strength = v / 100
+	end, 2, 60, function(v) return string.format("%d%%", math.floor(v)) end)
+	make_slider(push_aim, "Alcance", function() return Config.range end, function(v)
 		Config.range = math.floor(v)
 	end, 100, 1000, function(v) return string.format("%d m", math.floor(v)) end)
 
-	make_toggle(holder_aim, 5, "Team Check", function() return Config.team_check end, function(v)
-		Config.team_check = v
-	end)
-
-	make_toggle(holder_aim, 6, "Visibility", function() return Config.vis_check end, function(v)
+	make_section(push_aim, "FILTROS")
+	make_cycle(push_aim, "Filtro de time", function() return Config.team_mode end, function(v)
+		Config.team_mode = v
+	end, TEAM_MODES)
+	make_toggle(push_aim, "Só visíveis", function() return Config.vis_check end, function(v)
 		Config.vis_check = v
 	end)
+	make_toggle(push_aim, "Só cabeça", function() return Config.head_only end, function(v)
+		Config.head_only = v
+	end)
+	make_toggle(push_aim, "Predição", function() return Config.prediction end, function(v)
+		Config.prediction = v
+	end)
+	finish_aim()
 
-	-- aba visual
-	make_toggle(holder_vis, 1, "ESP", function() return Config.esp end, function(v)
+	--════ aba VISUAL ════
+	make_section(push_vis, "RENDERIZAÇÃO")
+	make_toggle(push_vis, "ESP", function() return Config.esp end, function(v)
 		Config.esp = v
 	end)
-
-	make_toggle(holder_vis, 2, "Chams", function() return Config.chams end, function(v)
+	make_toggle(push_vis, "Chams", function() return Config.chams end, function(v)
 		Config.chams = v
 	end)
-
-	make_toggle(holder_vis, 3, "Health Bar", function() return Config.health_bar end, function(v)
-		Config.health_bar = v
+	make_toggle(push_vis, "Traço", function() return Config.tracers end, function(v)
+		Config.tracers = v
 	end)
 
-	make_slider(holder_vis, 4, "Vis Range", function() return Config.esp_range end, function(v)
+	make_section(push_vis, "INFORMAÇÕES")
+	make_toggle(push_vis, "Nomes", function() return Config.names end, function(v)
+		Config.names = v
+	end)
+	make_toggle(push_vis, "Distância", function() return Config.distance end, function(v)
+		Config.distance = v
+	end)
+	make_toggle(push_vis, "Barra de vida", function() return Config.health_bar end, function(v)
+		Config.health_bar = v
+	end)
+	make_slider(push_vis, "Alcance visual", function() return Config.esp_range end, function(v)
 		Config.esp_range = math.floor(v)
 	end, 100, 1000, function(v) return string.format("%d m", math.floor(v)) end)
+	finish_vis()
 
-	-- troca de aba
-	local current_tab = "aim"
+	--════ aba MOVIMENTO ════
+	make_section(push_mov, "MOVIMENTO")
+	make_toggle(push_mov, "Velocidade", function() return Config.speed_enabled end, function(v)
+		Config.speed_enabled = v
+		apply_movement()
+	end)
+	make_slider(push_mov, "Velocidade", function() return Config.speed end, function(v)
+		Config.speed = math.floor(v)
+		if Config.speed_enabled then apply_movement() end
+	end, 16, 250, function(v) return string.format("%d ws", math.floor(v)) end)
+
+	make_toggle(push_mov, "Força do pulo", function() return Config.jump_enabled end, function(v)
+		Config.jump_enabled = v
+		apply_movement()
+	end)
+	make_slider(push_mov, "Pulo", function() return Config.jump end, function(v)
+		Config.jump = math.floor(v)
+		if Config.jump_enabled then apply_movement() end
+	end, 50, 300, function(v) return string.format("%d jp", math.floor(v)) end)
+
+	make_section(push_mov, "FÍSICA")
+	make_toggle(push_mov, "Atravessar paredes", function() return Config.noclip end, function(v)
+		Config.noclip = v
+	end)
+	make_toggle(push_mov, "Pulo infinito", function() return Config.inf_jump end, function(v)
+		Config.inf_jump = v
+	end)
+	finish_mov()
+
+	--════ troca de aba ════
+	local current_tab = "mira"
 	local function select_tab(name)
 		current_tab = name
 		for key, t in pairs(tabs) do
@@ -739,60 +1221,65 @@ local function build_hub()
 			t.label.TextColor3 = active and C.text or C.muted
 		end
 	end
-
 	for name, t in pairs(tabs) do
-		t.btn.Activated:Connect(function()
-			select_tab(name)
-		end)
+		t.btn.Activated:Connect(function() select_tab(name) end)
 	end
-	select_tab("aim")
+	select_tab("mira")
 
-	-- minimizar
+	--════ minimizar ════
 	local minimized = false
-	local full_size = main.Size
+	local function sync_size()
+		local h = scaled_height()
+		if minimized then
+			main.Size = UDim2.fromOffset(276, 50)
+		else
+			main.Size = UDim2.fromOffset(276, h)
+		end
+	end
+	sync_size()
+	Camera:GetPropertyChangedSignal("ViewportSize"):Connect(sync_size)
+
 	min_btn.Activated:Connect(function()
 		minimized = not minimized
-		main.Size = minimized and UDim2.fromOffset(264, 48) or full_size
 		tab_bar.Visible = not minimized
-		scroll_aim.Visible = (not minimized) and current_tab == "aim"
+		scroll_aim.Visible = (not minimized) and current_tab == "mira"
 		scroll_vis.Visible = (not minimized) and current_tab == "visual"
+		scroll_mov.Visible = (not minimized) and current_tab == "movimento"
 		min_btn.Text = minimized and "+" or "−"
+		sync_size()
 	end)
 
-	make_draggable(main, header)
+	--════ status do cabeçalho ════
+	task.spawn(function()
+		while main.Parent do
+			local any_on = Config.aim_enabled or Config.esp or Config.chams
+				or Config.speed_enabled or Config.noclip
+			dot.BackgroundColor3 = any_on and C.purple_hi or C.muted
+			task.wait(0.15)
+		end
+	end)
 
-	-- status do header
-	local function refresh_dot()
-		local any_on = Config.aim_enabled or Config.esp or Config.chams
-		dot.BackgroundColor3 = any_on and C.purple_hi or C.muted
-	end
-	RunService.Heartbeat:Connect(refresh_dot)
-
-	-- botão rápido flutuante
-	local quick = new("Frame", {
-		Size = UDim2.fromOffset(62, 62),
-		Position = UDim2.new(1, -80, 1, -150),
+	--════ botão rápido ════
+	local quick = new("TextButton", {
+		Size = UDim2.fromOffset(64, 64),
+		Position = UDim2.new(1, -82, 1, -160),
 		BackgroundColor3 = C.bg,
 		BorderSizePixel = 0,
+		Text = "MIRA",
+		TextColor3 = C.muted,
+		Font = Enum.Font.GothamBlack,
+		TextSize = 11,
+		AutoButtonColor = false,
+		ZIndex = 6,
 		Parent = screen_gui,
 	})
 	add_corner(quick, 9999)
-	add_stroke(quick, C.purple, 1.5, 0.3)
-
-	local quick_label = new("TextLabel", {
-		Size = UDim2.fromScale(1, 1),
-		BackgroundTransparency = 1,
-		Text = "AIM",
-		TextColor3 = C.muted,
-		Font = Enum.Font.GothamBlack,
-		TextSize = 12,
-		Parent = quick,
-	})
+	add_stroke(quick, C.purple, 2, 0.2)
 
 	local function refresh_quick()
-		quick_label.TextColor3 = Config.aim_enabled and C.text or C.muted
+		quick.TextColor3 = Config.aim_enabled and C.text or C.muted
 		quick.BackgroundColor3 = Config.aim_enabled and C.purple or C.bg
-		quick_label.Text = Config.aim_enabled and "ON" or "AIM"
+		quick.Text = Config.aim_enabled and "ATIVA" or "MIRA"
 	end
 	refresh_quick()
 
@@ -801,53 +1288,81 @@ local function build_hub()
 		fov_circle.Visible = Config.aim_enabled
 		refresh_quick()
 	end)
-
-	-- mantém o botão rápido dentro da tela
-	local function clamp_quick()
-		local vp = Camera.ViewportSize
-		local pos = quick.Position
-		local abs_x = pos.X.Offset
-		local abs_y = pos.Y.Offset
-		if pos.X.Scale > 0 then abs_x = vp.X + abs_x - 62 end
-		if pos.Y.Scale > 0 then abs_y = vp.Y + abs_y - 62 end
-		quick.Position = UDim2.fromOffset(
-			math.clamp(abs_x, 0, math.max(vp.X - 62, 0)),
-			math.clamp(abs_y, 0, math.max(vp.Y - 62, 0))
-		)
-	end
-	Camera:GetPropertyChangedSignal("ViewportSize"):Connect(clamp_quick)
 end
 
-build_hub()
+--══════════════════════════════════════════════════════════
+--  EXECUÇÃO
+--══════════════════════════════════════════════════════════
+local ok, err = pcall(build_hub)
+if not ok then
+	warn("[NyxHub] erro ao montar: " .. tostring(err))
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if pg then
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "NyxHubErro"
+		gui.ResetOnSpawn = false
+		gui.IgnoreGuiInset = true
+		gui.DisplayOrder = 1000
+		gui.Parent = pg
+
+		local box = Instance.new("TextLabel")
+		box.Size = UDim2.new(1, -40, 0, 94)
+		box.Position = UDim2.new(0, 20, 0, 40)
+		box.BackgroundColor3 = Color3.fromRGB(30, 0, 0)
+		box.TextColor3 = Color3.fromRGB(255, 120, 120)
+		box.Font = Enum.Font.Code
+		box.TextSize = 12
+		box.TextWrapped = true
+		box.Text = "NyxHub erro:\n" .. tostring(err)
+		box.Parent = gui
+	end
+end
 
 --══════════════════════════════════════════════════════════
---  LOOP
+--  MIRA: empurrão suave após a câmera normal, sem travar
+--══════════════════════════════════════════════════════════
+RunService:BindToRenderStep("NyxAim", Enum.RenderPriority.Camera.Value + 1, function(dt)
+	if not Config.aim_enabled or dragging_camera then return end
+
+	local char = local_char()
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return end
+
+	local target = get_target()
+	if not target then return end
+
+	local cam_pos = Camera.CFrame.Position
+	local goal = CFrame.lookAt(cam_pos, aim_point(target))
+	local alpha = math.clamp(Config.strength * dt * 60, 0, 0.45)
+	Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
+end)
+
+--══════════════════════════════════════════════════════════
+--  LOOP: noclip + ESP
 --══════════════════════════════════════════════════════════
 local esp_accum = 0
 
 RunService.RenderStepped:Connect(function(dt)
-	-- aimbot
-	if Config.aim_enabled then
+	local should_be_immaterial = false
+	if Config.noclip then
 		local char = local_char()
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health > 0 then
-			local target = get_target()
-			if target then
-				set_aiming(true)
-				local goal = CFrame.lookAt(Camera.CFrame.Position, target.Position)
-				local alpha = 1 - (1 - Config.smoothing) ^ (dt * 60)
-				Camera.CFrame = Camera.CFrame:Lerp(goal, alpha)
-			else
-				set_aiming(false)
-			end
-		else
-			set_aiming(false)
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if hum and hum.Health > 0 and root then
+			local moving = hum.MoveDirection.Magnitude > 0.05
+				or math.abs(root.AssemblyLinearVelocity.Y) > 1
+			should_be_immaterial = moving
 		end
-	else
-		set_aiming(false)
 	end
 
-	-- esp a ~20 Hz
+	if should_be_immaterial then
+		set_noclip_state(local_char(), true)
+		was_immaterial = true
+	elseif was_immaterial then
+		set_noclip_state(local_char(), false)
+		was_immaterial = false
+	end
+
 	esp_accum = esp_accum + dt
 	if esp_accum >= 0.05 then
 		esp_accum = 0
