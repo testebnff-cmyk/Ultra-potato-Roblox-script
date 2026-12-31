@@ -717,7 +717,7 @@ local function make_toggle(push, label_text, get, set)
 		refresh(true)
 	end)
 
-	return row
+	return row, function() refresh(false) end
 end
 
 local function make_cycle(push, label_text, get, set, options)
@@ -1159,7 +1159,7 @@ local function build_hub()
 
 	--════ aba MIRA ════
 	make_section(push_aim, "ALVOS")
-	make_toggle(push_aim, "Mira automática", function() return Config.aim_enabled end, function(v)
+	local _, refresh_aim_toggle = make_toggle(push_aim, "Mira automática", function() return Config.aim_enabled end, function(v)
 		Config.aim_enabled = v
 		fov_circle.Visible = v
 	end)
@@ -1321,6 +1321,7 @@ local function build_hub()
 	make_draggable(quick, quick, function()
 		Config.aim_enabled = not Config.aim_enabled
 		fov_circle.Visible = Config.aim_enabled
+		refresh_aim_toggle()
 		refresh_quick()
 	end)
 end
